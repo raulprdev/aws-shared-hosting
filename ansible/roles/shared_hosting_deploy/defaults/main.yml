@@ -1,0 +1,28 @@
+# =============================================================================
+# Role: shared_hosting_deploy - Default Variables
+# =============================================================================
+# These are default values that can be overridden in group_vars or playbooks.
+# Keep defaults safe and minimal.
+#
+# Override in: group_vars/shared_hosting/vars.yml
+# =============================================================================
+
+---
+# Paths on the EC2 instance
+app_base_path: /opt/apps/shared-hosting
+nginx_config_path: /opt/nginx
+ebs_mount_path: /mnt/ebs
+docker_compose_bin: /usr/local/bin/docker-compose
+
+# Terraform directory (for reading outputs)
+terraform_dir: "{{ playbook_dir }}/../../terraform/projects/shared-hosting"
+
+# Timeouts
+docker_compose_timeout: 300  # seconds
+
+# Logging
+docker_log_max_size: "10m"
+docker_log_max_file: "3"
+
+# PHP-FPM
+php_fpm_workers: 10

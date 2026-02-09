@@ -1,0 +1,44 @@
+{# PHP site: PHP-FPM + nginx, no database #}
+  {{ site.name }}:
+    image: {{ ecr_registry }}/shared-hosting-laravel-php:8.2-fpm
+    restart: unless-stopped
+    expose:
+      - "9000"
+    volumes:
+      - /mnt/ebs/{{ site.name }}:/var/www/html
+      - /opt/apps/shared-hosting/php-fpm-custom.conf:/usr/local/etc/php-fpm.d/zzz-custom.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - web
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "{{ docker_log_max_size }}"
+        max-file: "{{ docker_log_max_file }}"
+
+  {{ site.name }}_nginx:
+    image: nginx:alpine
+    restart: unless-stopped
+    ports:
+      - "{{ site.port }}:80"
+    volumes:
+      - /mnt/ebs/{{ site.name }}:/var/www/html:ro
+      - /opt/nginx/{{ site.name }}.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://localhost/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - web
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "{{ docker_log_max_size }}"
+        max-file: "{{ docker_log_max_file }}"

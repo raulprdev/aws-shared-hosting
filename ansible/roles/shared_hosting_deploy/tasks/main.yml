@@ -1,0 +1,188 @@
+# =============================================================================
+# Role: shared_hosting_deploy - Main Tasks
+# =============================================================================
+# This role deploys Docker Compose services to the shared hosting EC2 instance.
+#
+# Prerequisites:
+#   - terraform apply has been run
+#   - AWS credentials configured
+#
+# Usage:
+#   ansible-playbook playbooks/deploy.yml              # Full deploy
+#   ansible-playbook playbooks/deploy.yml --check      # Dry-run
+#   ansible-playbook playbooks/deploy.yml --tags nginx # Only nginx
+#
+# =============================================================================
+
+---
+# -----------------------------------------------------------------------------
+# Step 1: Read Terraform Outputs
+# -----------------------------------------------------------------------------
+# We run terraform output locally to get current infrastructure values
+
+- name: Get terraform outputs
+  tags: [always]
+  delegate_to: localhost
+  become: false
+  check_mode: false  # Always run (read-only operations)
+  block:
+    - name: Get sites configuration from terraform
+      ansible.builtin.command:
+        cmd: terraform output -json sites_config
+        chdir: "{{ terraform_dir }}"
+      register: tf_sites_output
+      changed_when: false
+
+    - name: Get ECR registry from terraform
+      ansible.builtin.command:
+        cmd: terraform output -raw ecr_registry
+        chdir: "{{ terraform_dir }}"
+      register: tf_ecr_output
+      changed_when: false
+
+    - name: Get database credentials from terraform
+      ansible.builtin.command:
+        cmd: terraform output -json db_credentials
+        chdir: "{{ terraform_dir }}"
+      register: tf_db_output
+      changed_when: false
+      no_log: true  # Don't log sensitive data
+
+    - name: Parse terraform outputs
+      ansible.builtin.set_fact:
+        sites: "{{ tf_sites_output.stdout | from_json }}"
+        ecr_registry: "{{ tf_ecr_output.stdout }}"
+        db_credentials: "{{ tf_db_output.stdout | from_json }}"
+
+    - name: Display sites to deploy
+      ansible.builtin.debug:
+        msg: "Sites: {{ sites | map(attribute='name') | list | join(', ') }}"
+
+# -----------------------------------------------------------------------------
+# Step 2: Generate Configuration Files Locally
+# -----------------------------------------------------------------------------
+# Templates are rendered locally, then copied to EC2
+
+- name: Create local temp directory for configs
+  tags: [always]
+  delegate_to: localhost
+  become: false
+  check_mode: false  # Always create temp dir (needed for template rendering)
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: ansible_deploy_
+  register: local_temp_dir
+
+- name: Generate docker-compose.yml
+  tags: [docker]
+  delegate_to: localhost
+  become: false
+  check_mode: false  # Always generate (local, harmless)
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ local_temp_dir.path }}/docker-compose.yml"
+    mode: '0644'
+  notify: restart docker compose
+
+- name: Generate nginx configs for each site
+  tags: [nginx]
+  delegate_to: localhost
+  become: false
+  check_mode: false  # Always generate (local, harmless)
+  ansible.builtin.template:
+    src: "nginx-{{ item.type }}.conf.j2"
+    dest: "{{ local_temp_dir.path }}/{{ item.name }}.conf"
+    mode: '0644'
+  loop: "{{ sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: reload nginx
+
+- name: Copy php-fpm custom config
+  tags: [docker]
+  delegate_to: localhost
+  become: false
+  check_mode: false  # Always copy (local, harmless)
+  ansible.builtin.copy:
+    src: php-fpm-custom.conf
+    dest: "{{ local_temp_dir.path }}/php-fpm-custom.conf"
+    mode: '0644'
+
+# -----------------------------------------------------------------------------
+# Step 3: Deploy Configuration to EC2
+# -----------------------------------------------------------------------------
+
+- name: Ensure directories exist on EC2
+  tags: [setup]
+  become: true  # Need root to write to /opt
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: '0755'
+  loop:
+    - "{{ app_base_path }}"
+    - "{{ nginx_config_path }}"
+
+- name: Copy docker-compose.yml to EC2
+  tags: [docker]
+  become: true  # Need root to write to /opt
+  ansible.builtin.copy:
+    src: "{{ local_temp_dir.path }}/docker-compose.yml"
+    dest: "{{ app_base_path }}/docker-compose.yml"
+    mode: '0644'
+  notify: restart docker compose
+
+- name: Copy php-fpm config to EC2
+  tags: [docker]
+  become: true  # Need root to write to /opt
+  ansible.builtin.copy:
+    src: "{{ local_temp_dir.path }}/php-fpm-custom.conf"
+    dest: "{{ app_base_path }}/php-fpm-custom.conf"
+    mode: '0644'
+
+- name: Copy nginx configs to EC2
+  tags: [nginx]
+  become: true  # Need root to write to /opt
+  ansible.builtin.copy:
+    src: "{{ local_temp_dir.path }}/{{ item.name }}.conf"
+    dest: "{{ nginx_config_path }}/{{ item.name }}.conf"
+    mode: '0644'
+  loop: "{{ sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: reload nginx
+
+# -----------------------------------------------------------------------------
+# Step 4: Laravel-specific Setup
+# -----------------------------------------------------------------------------
+
+- name: Create Laravel storage directories
+  tags: [laravel]
+  become: true  # Need root to write to /mnt/ebs
+  ansible.builtin.file:
+    path: "{{ ebs_mount_path }}/{{ item.0.name }}/{{ item.1 }}"
+    state: directory
+    mode: '0777'
+  loop: "{{ sites | selectattr('type', 'eq', 'laravel') | list | product(laravel_storage_dirs) | list }}"
+  loop_control:
+    label: "{{ item.0.name }}/{{ item.1 }}"
+  vars:
+    laravel_storage_dirs:
+      - storage/framework/cache
+      - storage/framework/sessions
+      - storage/framework/views
+      - storage/framework/testing
+      - storage/logs
+      - bootstrap/cache
+
+# -----------------------------------------------------------------------------
+# Step 5: Cleanup
+# -----------------------------------------------------------------------------
+
+- name: Remove local temp directory
+  tags: [always]
+  delegate_to: localhost
+  become: false
+  ansible.builtin.file:
+    path: "{{ local_temp_dir.path }}"
+    state: absent

@@ -1,0 +1,32 @@
+# =============================================================================
+# Role: shared_hosting_deploy - Handlers
+# =============================================================================
+# Handlers run only when triggered by 'notify' in tasks.
+# They run once at the end, even if triggered multiple times.
+#
+# Example usage in tasks:
+#   - name: Copy docker-compose.yml
+#     copy: ...
+#     notify: Restart docker compose
+# =============================================================================
+
+---
+- name: Restart docker compose
+  become: true  # Need root to run docker
+  ansible.builtin.shell: |
+    cd {{ app_base_path }}
+    # Source .env if it exists (for ECR login)
+    [ -f .env ] && . .env
+    {{ docker_compose_bin }} up -d
+  args:
+    executable: /bin/bash
+  listen: "restart docker compose"
+
+- name: Reload nginx containers
+  become: true  # Need root to run docker
+  ansible.builtin.shell: |
+    for container in $(docker ps --format '{{ '{{' }}.Names{{ '}}' }}' | grep nginx); do
+      docker exec "$container" nginx -s reload 2>/dev/null || true
+    done
+  listen: "reload nginx"
+  changed_when: false

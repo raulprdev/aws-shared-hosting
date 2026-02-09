@@ -1,0 +1,53 @@
+# =============================================================================
+# Playbook: Deploy Shared Hosting Sites
+# =============================================================================
+# Deploys Docker Compose services to the EC2 instance.
+#
+# Prerequisites:
+#   - terraform apply has been run
+#   - AWS credentials configured
+#
+# Usage:
+#   cd ansible
+#   ansible-playbook playbooks/deploy.yml              # Full deploy
+#   ansible-playbook playbooks/deploy.yml --check      # Dry-run (no changes)
+#   ansible-playbook playbooks/deploy.yml --diff       # Show file changes
+#   ansible-playbook playbooks/deploy.yml --tags nginx # Only nginx configs
+#   ansible-playbook playbooks/deploy.yml -v           # Verbose output
+#
+# Tags available:
+#   - docker: Docker Compose related tasks
+#   - nginx: Nginx configuration tasks
+#   - laravel: Laravel-specific tasks (storage dirs)
+#   - setup: Initial directory setup
+#
+# =============================================================================
+
+---
+- name: Deploy shared hosting sites
+  hosts: shared_hosting
+  gather_facts: false  # Skip fact gathering for faster execution
+
+  pre_tasks:
+    - name: Verify AWS SSM connection
+      ansible.builtin.ping:
+      tags: [always]
+
+  roles:
+    - role: shared_hosting_deploy
+      tags: [deploy]
+
+  post_tasks:
+    - name: Show deployment summary
+      tags: [always]
+      delegate_to: localhost
+      become: false
+      ansible.builtin.debug:
+        msg: |
+          Deployment complete!
+
+          Sites deployed: {{ sites | map(attribute='name') | list | join(', ') }}
+
+          Next steps:
+            1. Verify sites: curl -H 'Host: domain.com' http://{{ ansible_host }}:port/health
+            2. Check containers: docker ps

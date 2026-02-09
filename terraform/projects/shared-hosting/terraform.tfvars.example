@@ -1,0 +1,137 @@
+# =============================================================================
+# Shared Hosting - Example Configuration
+# =============================================================================
+# Copy this file to terraform.tfvars and fill in your values.
+# terraform.tfvars is gitignored and will not be committed.
+#
+# Secrets (API keys, passwords) are stored in AWS Secrets Manager:
+#   - shared-hosting/secrets
+#
+# Naming convention for secrets: {site_name}_{key_name}
+#   - db_username, db_password (shared database credentials)
+#   - mysite_laravel_app_key (Laravel APP_KEY)
+#   - mysite_youtube_api_key, mysite_anthropic_key (API keys)
+#
+# Usage:
+#   cp terraform.tfvars.example terraform.tfvars
+#   # Edit terraform.tfvars with your values
+#   terraform init
+#   terraform plan
+#   terraform apply
+
+# -----------------------------------------------------------------------------
+# General
+# -----------------------------------------------------------------------------
+
+environment = "production"
+aws_region  = "us-east-1"
+
+# -----------------------------------------------------------------------------
+# Network
+# -----------------------------------------------------------------------------
+
+vpc_cidr = "10.0.0.0/16"
+
+# SSH access (leave empty to use SSM Session Manager - recommended)
+ssh_allowed_cidrs = []
+
+# -----------------------------------------------------------------------------
+# Database (shared across ALL sites)
+# -----------------------------------------------------------------------------
+# Credentials are in Secrets Manager: shared-hosting/secrets
+
+# Instance class:
+# - db.t3.micro  ($13/month) - 1-2 small sites
+# - db.t3.small  ($25/month) - 3-5 sites (recommended)
+# - db.t3.medium ($50/month) - 6+ sites or high traffic
+db_instance_class    = "db.t3.small"
+db_allocated_storage = 20     # GB, will auto-grow up to 100GB
+db_multi_az          = false  # Set to true for HA (+$25/month)
+
+# -----------------------------------------------------------------------------
+# EC2 (Docker Host for ALL sites)
+# -----------------------------------------------------------------------------
+
+# Instance type:
+# - t3.small  ($15/month) - 2-3 sites
+# - t3.medium ($30/month) - 4-6 sites (recommended)
+# - t3.large  ($60/month) - 7+ sites or high traffic
+ec2_instance_type = "t3.small"
+ec2_volume_size   = 30  # GB for Docker images and logs
+
+# SSH key (leave empty to use SSM only - recommended)
+ssh_public_key = ""
+
+# -----------------------------------------------------------------------------
+# SSL Certificate
+# -----------------------------------------------------------------------------
+
+# ACM certificates are created automatically per-site
+ssl_certificate_arn = ""
+
+# -----------------------------------------------------------------------------
+# Monitoring
+# -----------------------------------------------------------------------------
+
+alert_email         = "your-email@example.com"
+health_check_domain = "your-primary-domain.com"
+
+# Scheduler monitoring (optional) - set to site name to enable, empty to disable
+# This monitors a Docker scheduler container and alerts if it's down before scheduled tasks run
+scheduler_monitoring_site = ""
+
+# -----------------------------------------------------------------------------
+# Sites Configuration
+# -----------------------------------------------------------------------------
+# Each site needs: name, type, port, domains, priority, health_check_path, db_name
+# Secrets are auto-loaded from AWS Secrets Manager using {site_name}_{key} convention
+
+sites = [
+  # WordPress example
+  {
+    name              = "example-wordpress"
+    type              = "wordpress"
+    port              = 8090
+    domains           = ["example.com", "www.example.com"]
+    priority          = 100
+    health_check_path = "/health"
+    db_name           = "example_db"
+  },
+  # Laravel example
+  {
+    name              = "example-laravel"
+    type              = "laravel"
+    port              = 8091
+    domains           = ["app.example.com"]
+    priority          = 101
+    health_check_path = "/health"
+    db_name           = "example_app_db"
+  },
+  # PHP site (no database)
+  {
+    name              = "example-php"
+    type              = "php"
+    port              = 8092
+    domains           = ["static.example.com"]
+    priority          = 102
+    health_check_path = "/"
+    db_name           = null
+  },
+]
+
+# =============================================================================
+# COST ESTIMATE (with default settings)
+# =============================================================================
+#
+# Component              Monthly Cost
+# -----------------------------------
+# EC2 t3.small           $15
+# RDS db.t3.small        $25
+# ALB                    $18
+# EBS (50GB GP3)         $4
+# Data Transfer          $5
+# -----------------------------------
+# TOTAL                  ~$67/month
+#
+# For ALL your sites combined!
+# =============================================================================

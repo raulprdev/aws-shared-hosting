@@ -1,0 +1,36 @@
+# =============================================================================
+# Static Hosting - Example Configuration
+# =============================================================================
+# Copy this file to terraform.tfvars and fill in your values.
+# terraform.tfvars is gitignored and will not be committed.
+#
+# Usage:
+#   cp terraform.tfvars.example terraform.tfvars
+#   # Edit terraform.tfvars with your values
+#   terraform init
+#   terraform plan
+#   terraform apply
+
+static_sites = [
+  {
+    name        = "example-site"         # Used for S3 bucket name
+    domain      = "example.com"          # Primary domain
+    price_class = "PriceClass_100"       # US, Canada, Europe (cheapest)
+  },
+  # Add more sites as needed:
+  # {
+  #   name        = "another-site"
+  #   domain      = "another.com"
+  #   price_class = "PriceClass_All"     # All edge locations (faster, more expensive)
+  # },
+]
+
+# =============================================================================
+# PRICE CLASS OPTIONS
+# =============================================================================
+#
+# PriceClass_100 - US, Canada, Europe only (~$0.085/GB)
+# PriceClass_200 - + Asia, Middle East, Africa (~$0.10/GB)
+# PriceClass_All - All edge locations (~$0.12/GB)
+#
+# =============================================================================
