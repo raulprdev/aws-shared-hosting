@@ -17,6 +17,7 @@
 #
 # Tags available:
 #   - system: System configuration (swap, packages)
+#   - cloudwatch: CloudWatch Agent for memory/disk metrics
 #   - docker: Docker Compose related tasks
 #   - nginx: Nginx configuration tasks
 #   - laravel: Laravel-specific tasks (storage dirs)
@@ -37,6 +38,9 @@
   roles:
     - role: system_setup
       tags: [system]
+
+    - role: cloudwatch_agent
+      tags: [cloudwatch]
 
     - role: shared_hosting_deploy
       tags: [deploy]

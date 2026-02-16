@@ -1,0 +1,17 @@
+# =============================================================================
+# Role: cloudwatch_agent - Default Variables
+# =============================================================================
+
+---
+# Metrics collection interval (seconds)
+cloudwatch_metrics_interval: 60
+
+# Disk paths to monitor
+cloudwatch_disk_paths:
+  - "/"
+  - "/mnt/ebs"
+
+# Metrics to collect
+cloudwatch_collect_memory: true
+cloudwatch_collect_disk: true
+cloudwatch_collect_cpu: true

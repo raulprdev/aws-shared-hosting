@@ -26,3 +26,25 @@ docker_log_max_file: "3"
 
 # PHP-FPM
 php_fpm_workers: 10
+
+# =============================================================================
+# Grafana Cloud Loki (Log Shipping)
+# =============================================================================
+# Configure via environment variables for security:
+#
+#   export GRAFANA_LOKI_URL="https://logs-prod-xxx.grafana.net/loki/api/v1/push"
+#   export GRAFANA_LOKI_USER="123456"
+#   export GRAFANA_LOKI_TOKEN="glc_eyJ..."
+#   ansible-playbook playbooks/deploy.yml
+#
+# Or via command line:
+#   ansible-playbook playbooks/deploy.yml \
+#     -e "grafana_loki_url=https://..." \
+#     -e "grafana_loki_user=123456" \
+#     -e "grafana_loki_token=glc_..."
+#
+# If not set, log shipping is disabled (Alloy container won't be created)
+# =============================================================================
+grafana_loki_url: "{{ lookup('env', 'GRAFANA_LOKI_URL') | default('', true) }}"
+grafana_loki_user: "{{ lookup('env', 'GRAFANA_LOKI_USER') | default('', true) }}"
+grafana_loki_token: "{{ lookup('env', 'GRAFANA_LOKI_TOKEN') | default('', true) }}"

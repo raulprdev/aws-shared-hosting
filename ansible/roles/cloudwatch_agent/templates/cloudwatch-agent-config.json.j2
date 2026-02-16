@@ -1,0 +1,47 @@
+{
+  "agent": {
+    "metrics_collection_interval": {{ cloudwatch_metrics_interval }},
+    "run_as_user": "root"
+  },
+  "metrics": {
+    "namespace": "SharedHosting",
+    "append_dimensions": {
+      "InstanceId": "${aws:InstanceId}"
+    },
+    "metrics_collected": {
+      "mem": {
+        "measurement": [
+          "mem_used_percent",
+          "mem_used",
+          "mem_available"
+        ],
+        "metrics_collection_interval": {{ cloudwatch_metrics_interval }}
+      },
+      "cpu": {
+        "measurement": [
+          "cpu_usage_idle",
+          "cpu_usage_user",
+          "cpu_usage_system"
+        ],
+        "metrics_collection_interval": {{ cloudwatch_metrics_interval }},
+        "totalcpu": true
+      },
+      "disk": {
+        "measurement": [
+          "disk_used_percent",
+          "disk_used",
+          "disk_free"
+        ],
+        "metrics_collection_interval": {{ cloudwatch_metrics_interval }},
+        "resources": {{ cloudwatch_disk_paths | to_json }}
+      },
+      "swap": {
+        "measurement": [
+          "swap_used_percent",
+          "swap_used"
+        ],
+        "metrics_collection_interval": {{ cloudwatch_metrics_interval }}
+      }
+    }
+  }
+}

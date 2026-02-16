@@ -20,6 +20,30 @@ services:
 
 {% endfor %}
   # ---------------------------------------------------------------------------
+  # Grafana Alloy - Log Shipper (sends logs to Grafana Cloud)
+  # ---------------------------------------------------------------------------
+{% if grafana_loki_url | default('', true) | length > 0 %}
+  alloy:
+    image: grafana/alloy:latest
+    restart: unless-stopped
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro  # Read Docker logs
+      - /opt/apps/shared-hosting/alloy-config.alloy:/etc/alloy/config.alloy:ro
+      - alloy_data:/var/lib/alloy/data
+    networks:
+      - web
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "{{ docker_log_max_size }}"
+        max-file: "{{ docker_log_max_file }}"
+{% endif %}
+
+  # ---------------------------------------------------------------------------
   # Redis Cache (shared across all sites)
   # ---------------------------------------------------------------------------
   redis:
@@ -55,3 +79,6 @@ volumes:
 {% endif %}
 {% endfor %}
   redis_data:
+{% if grafana_loki_url | default('', true) | length > 0 %}
+  alloy_data:
+{% endif %}

@@ -108,6 +108,17 @@
     dest: "{{ local_temp_dir.path }}/php-fpm-custom.conf"
     mode: '0644'
 
+- name: Generate Alloy config for log shipping
+  tags: [docker, logs]
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  ansible.builtin.template:
+    src: alloy-config.alloy.j2
+    dest: "{{ local_temp_dir.path }}/alloy-config.alloy"
+    mode: '0644'
+  when: (grafana_loki_url | default('', true) | length) > 0
+
 # -----------------------------------------------------------------------------
 # Step 3: Deploy Configuration to EC2
 # -----------------------------------------------------------------------------
@@ -140,6 +151,16 @@
     dest: "{{ app_base_path }}/php-fpm-custom.conf"
     mode: '0644'
 
+- name: Copy Alloy config to EC2
+  tags: [docker, logs]
+  become: true
+  ansible.builtin.copy:
+    src: "{{ local_temp_dir.path }}/alloy-config.alloy"
+    dest: "{{ app_base_path }}/alloy-config.alloy"
+    mode: '0644'
+  when: (grafana_loki_url | default('', true) | length) > 0
+  notify: restart docker compose
+
 - name: Copy nginx configs to EC2
   tags: [nginx]
   become: true  # Need root to write to /opt
@@ -159,21 +180,15 @@
 - name: Create Laravel storage directories
   tags: [laravel]
   become: true  # Need root to write to /mnt/ebs
-  ansible.builtin.file:
-    path: "{{ ebs_mount_path }}/{{ item.0.name }}/{{ item.1 }}"
-    state: directory
-    mode: '0777'
-  loop: "{{ sites | selectattr('type', 'eq', 'laravel') | list | product(laravel_storage_dirs) | list }}"
-  loop_control:
-    label: "{{ item.0.name }}/{{ item.1 }}"
-  vars:
-    laravel_storage_dirs:
-      - storage/framework/cache
-      - storage/framework/sessions
-      - storage/framework/views
-      - storage/framework/testing
-      - storage/logs
-      - bootstrap/cache
+  ansible.builtin.shell: |
+    set -e
+    {% for site in sites | selectattr('type', 'eq', 'laravel') %}
+    mkdir -p {{ ebs_mount_path }}/{{ site.name }}/{storage/{framework/{cache,sessions,views,testing},logs},bootstrap/cache}
+    chmod -R 777 {{ ebs_mount_path }}/{{ site.name }}/storage {{ ebs_mount_path }}/{{ site.name }}/bootstrap/cache
+    {% endfor %}
+  args:
+    executable: /bin/bash
+  changed_when: false  # Idempotent (mkdir -p, chmod)
 
 # -----------------------------------------------------------------------------
 # Step 5: Cleanup

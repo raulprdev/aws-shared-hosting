@@ -184,3 +184,18 @@ output "db_credentials" {
   }
   sensitive = true
 }
+
+# -----------------------------------------------------------------------------
+# Grafana Cloud Integration
+# -----------------------------------------------------------------------------
+
+output "grafana_access_key_id" {
+  description = "IAM access key ID for Grafana CloudWatch integration"
+  value       = aws_iam_access_key.grafana_cloudwatch.id
+}
+
+output "grafana_secret_access_key" {
+  description = "IAM secret access key for Grafana CloudWatch integration"
+  value       = aws_iam_access_key.grafana_cloudwatch.secret
+  sensitive   = true
+}

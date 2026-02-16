@@ -1,0 +1,133 @@
+// =============================================================================
+// Grafana Alloy Configuration - Log Collection
+// =============================================================================
+// Collects logs from Docker containers and ships to Grafana Cloud Loki
+//
+// Documentation: https://grafana.com/docs/alloy/latest/
+// =============================================================================
+
+// -----------------------------------------------------------------------------
+// Docker Log Discovery
+// -----------------------------------------------------------------------------
+// Automatically discovers all running Docker containers
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+// -----------------------------------------------------------------------------
+// Relabeling - Extract useful labels from container metadata
+// -----------------------------------------------------------------------------
+
+discovery.relabel "docker_logs" {
+  targets = discovery.docker.containers.targets
+
+  // Use container name as the primary label
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  // Extract site name from container (e.g., "shared-hosting-lapachaespiritual-1" -> "lapachaespiritual")
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/shared-hosting-([^_-]+).*"
+    target_label  = "site"
+  }
+
+  // Extract service type (nginx, scheduler, worker, etc.)
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/shared-hosting-[^_]+_?(.*)[-_][0-9]+$"
+    target_label  = "service_type"
+  }
+
+  // Add compose project label
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_project"]
+    target_label  = "project"
+  }
+
+  // Add compose service label
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "compose_service"
+  }
+
+  // Add environment label
+  rule {
+    replacement  = "production"
+    target_label = "environment"
+  }
+
+  // Add host label
+  rule {
+    replacement  = "{{ ansible_host | default('shared-hosting-ec2') }}"
+    target_label = "host"
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Log Collection from Docker
+// -----------------------------------------------------------------------------
+
+loki.source.docker "containers" {
+  host          = "unix:///var/run/docker.sock"
+  targets       = discovery.relabel.docker_logs.output
+  labels        = { "source" = "docker" }
+  forward_to    = [loki.process.docker_logs.receiver]
+  relabel_rules = discovery.relabel.docker_logs.rules
+}
+
+// -----------------------------------------------------------------------------
+// Log Processing - Parse and enrich logs
+// -----------------------------------------------------------------------------
+
+loki.process "docker_logs" {
+  forward_to = [loki.write.grafanacloud.receiver]
+
+  // Drop empty log lines
+  stage.drop {
+    expression = "^\\s*$"
+  }
+
+  // Parse nginx access logs
+  stage.regex {
+    expression = `^(?P<remote_addr>[\d\.]+) - (?P<remote_user>[^ ]*) \[(?P<time_local>[^\]]*)\] "(?P<method>\w+) (?P<request_uri>[^ ]*) (?P<protocol>[^"]*)" (?P<status>\d+) (?P<body_bytes_sent>\d+) "(?P<http_referer>[^"]*)" "(?P<http_user_agent>[^"]*)"`
+  }
+
+  // Add parsed labels
+  stage.labels {
+    values = {
+      status = "",
+      method = "",
+    }
+  }
+
+  // Detect log level from common patterns
+  stage.regex {
+    expression = `(?i)(?P<level>error|warn|warning|info|debug|fatal|critical)`
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Send to Grafana Cloud Loki
+// -----------------------------------------------------------------------------
+
+loki.write "grafanacloud" {
+  endpoint {
+    url = "{{ grafana_loki_url }}"
+
+    basic_auth {
+      username = "{{ grafana_loki_user }}"
+      password = "{{ grafana_loki_token }}"
+    }
+  }
+}
