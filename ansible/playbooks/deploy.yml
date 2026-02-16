@@ -16,6 +16,7 @@
 #   ansible-playbook playbooks/deploy.yml -v           # Verbose output
 #
 # Tags available:
+#   - system: System configuration (swap, packages)
 #   - docker: Docker Compose related tasks
 #   - nginx: Nginx configuration tasks
 #   - laravel: Laravel-specific tasks (storage dirs)
@@ -34,6 +35,9 @@
       tags: [always]
 
   roles:
+    - role: system_setup
+      tags: [system]
+
     - role: shared_hosting_deploy
       tags: [deploy]
 

@@ -1,0 +1,73 @@
+# =============================================================================
+# Role: system_setup - EC2 System Configuration
+# =============================================================================
+# Configures the EC2 instance with system-level settings like swap.
+#
+# Usage:
+#   ansible-playbook playbooks/deploy.yml --tags system
+#
+# =============================================================================
+
+---
+# -----------------------------------------------------------------------------
+# Swap Configuration
+# -----------------------------------------------------------------------------
+# Creates a 2GB swap file as a memory buffer to prevent OOM kills.
+# t3.medium has only 2GB RAM, and running 10+ Docker containers can cause
+# memory pressure. Swap provides a safety buffer during traffic spikes.
+
+- name: Check if swap file exists
+  tags: [system, swap]
+  stat:
+    path: /swapfile
+  register: swap_file
+
+- name: Create swap file (2GB)
+  tags: [system, swap]
+  become: true
+  command: dd if=/dev/zero of=/swapfile bs=128M count=16
+  when: not swap_file.stat.exists
+  # bs=128M × count=16 = 2048MB = 2GB
+
+- name: Set swap file permissions
+  tags: [system, swap]
+  become: true
+  file:
+    path: /swapfile
+    mode: '0600'
+    owner: root
+    group: root
+  # Security: only root can read/write swap
+
+- name: Format swap file
+  tags: [system, swap]
+  become: true
+  command: mkswap /swapfile
+  when: not swap_file.stat.exists
+
+- name: Enable swap
+  tags: [system, swap]
+  become: true
+  command: swapon /swapfile
+  failed_when: false  # May already be enabled
+  when: not swap_file.stat.exists
+
+- name: Add swap to fstab for persistence
+  tags: [system, swap]
+  become: true
+  lineinfile:
+    path: /etc/fstab
+    line: '/swapfile swap swap defaults 0 0'
+    state: present
+    create: false
+
+- name: Verify swap is active
+  tags: [system, swap]
+  command: swapon --show
+  register: swap_status
+  changed_when: false
+
+- name: Display swap status
+  tags: [system, swap]
+  debug:
+    msg: "Swap status: {{ swap_status.stdout_lines }}"

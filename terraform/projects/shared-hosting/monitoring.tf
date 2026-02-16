@@ -346,7 +346,7 @@ resource "aws_route53_health_check" "main_site" {
   fqdn              = var.health_check_domain
   port              = 443
   type              = "HTTPS"
-  resource_path     = "/"
+  resource_path     = "/health"  # Use lightweight endpoint, NOT homepage!
   failure_threshold = 3
   request_interval  = 30
 

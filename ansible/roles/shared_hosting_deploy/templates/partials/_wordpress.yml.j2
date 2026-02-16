@@ -1,4 +1,4 @@
-{# WordPress site: PHP-FPM + nginx + database #}
+{# WordPress site: PHP-FPM + nginx + scheduler (connects to RDS database) #}
   {{ site.name }}:
     image: {{ ecr_registry }}/shared-hosting-wordpress:6.7-php8.2-fpm
     restart: unless-stopped
@@ -51,6 +51,32 @@
       timeout: 10s
       retries: 3
       start_period: 30s
+    networks:
+      - web
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "{{ docker_log_max_size }}"
+        max-file: "{{ docker_log_max_file }}"
+
+  # Scheduler for WordPress cron tasks (runs every 5 minutes)
+  # Uses wp-cli directly inside container, bypassing Cloudflare's bot protection
+  # that blocks HTTP requests to wp-cron.php
+  {{ site.name }}_scheduler:
+    image: {{ ecr_registry }}/shared-hosting-wordpress:6.7-php8.2-fpm
+    command: sh -c "while true; do wp cron event run --due-now --path=/var/www/html --allow-root 2>/dev/null; sleep 300; done"
+    restart: unless-stopped
+    environment:
+      WORDPRESS_DB_HOST: {{ db_credentials.host }}
+      WORDPRESS_DB_NAME: {{ site.db_name }}
+      WORDPRESS_DB_USER: {{ db_credentials.username }}
+      WORDPRESS_DB_PASSWORD: {{ db_credentials.password }}
+    volumes:
+      - {{ site.name }}_core:/var/www/html
+      - /mnt/ebs/{{ site.name }}/uploads:/var/www/html/wp-content/uploads
+      - /mnt/ebs/{{ site.name }}/themes:/var/www/html/wp-content/themes
+      - /mnt/ebs/{{ site.name }}/plugins:/var/www/html/wp-content/plugins
+      - /mnt/ebs/{{ site.name }}/mu-plugins:/var/www/html/wp-content/mu-plugins
     networks:
       - web
     logging:
