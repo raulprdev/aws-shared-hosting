@@ -1,0 +1,143 @@
+name: Deploy Laravel
+
+on:
+  workflow_call:
+    inputs:
+      app_name:
+        required: true
+        type: string
+      ec2_instance_id:
+        required: true
+        type: string
+      deploy_bucket:
+        required: true
+        type: string
+      aws_region:
+        type: string
+        default: 'us-east-1'
+      build_frontend:
+        type: boolean
+        default: false
+      node_version:
+        type: string
+        default: '20'
+    secrets:
+      AWS_ACCESS_KEY_ID:
+        required: true
+      AWS_SECRET_ACCESS_KEY:
+        required: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ inputs.aws_region }}
+
+      - name: Setup PHP
+        if: ${{ inputs.build_frontend }}
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+
+      - name: Install Composer dependencies
+        if: ${{ inputs.build_frontend }}
+        run: composer install --no-dev --no-interaction --optimize-autoloader
+
+      - name: Setup Node.js
+        if: ${{ inputs.build_frontend }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node_version }}
+          cache: 'npm'
+
+      - name: Build frontend
+        if: ${{ inputs.build_frontend }}
+        run: |
+          npm ci
+          npm run build
+
+      - name: Create archive
+        run: |
+          tar -czf /tmp/app.tar.gz \
+            --exclude='storage/app/*' \
+            --exclude='storage/framework/cache/*' \
+            --exclude='storage/framework/sessions/*' \
+            --exclude='storage/framework/views/*' \
+            --exclude='storage/logs/*' \
+            --exclude='bootstrap/cache/*' \
+            --exclude='tests' \
+            --exclude='.git' \
+            --exclude='.env' \
+            --exclude='node_modules' \
+            .
+          echo "Archive size: $(du -h /tmp/app.tar.gz | cut -f1)"
+
+      - name: Upload to S3
+        run: |
+          aws s3 cp /tmp/app.tar.gz "s3://${{ inputs.deploy_bucket }}/${{ inputs.app_name }}.tar.gz"
+
+      - name: Deploy via SSM
+        run: |
+          APP="${{ inputs.app_name }}"
+          BUCKET="${{ inputs.deploy_bucket }}"
+
+          CMD="aws s3 cp s3://$BUCKET/$APP.tar.gz /tmp/app.tar.gz && \
+            rm -rf /tmp/app-extract && mkdir -p /tmp/app-extract && \
+            tar -xzf /tmp/app.tar.gz -C /tmp/app-extract && \
+            rsync -a --delete --exclude='.env' --exclude='storage' /tmp/app-extract/ /mnt/ebs/$APP/ && \
+            chown -R 33:33 /mnt/ebs/$APP && \
+            rm -rf /tmp/app.tar.gz /tmp/app-extract"
+
+          CMD_ID=$(aws ssm send-command \
+            --instance-ids "${{ inputs.ec2_instance_id }}" \
+            --document-name "AWS-RunShellScript" \
+            --parameters "commands=[\"$CMD\"]" \
+            --query "Command.CommandId" --output text)
+
+          if [ -z "$CMD_ID" ] || [ "$CMD_ID" = "None" ]; then
+            echo "Failed to send SSM command"
+            exit 1
+          fi
+
+          echo "SSM Command: $CMD_ID"
+
+          for i in $(seq 1 60); do
+            STATUS=$(aws ssm get-command-invocation \
+              --command-id "$CMD_ID" \
+              --instance-id "${{ inputs.ec2_instance_id }}" \
+              --query "Status" --output text 2>/dev/null) || STATUS="Pending"
+
+            echo "[$i/60] Status: $STATUS"
+
+            case "$STATUS" in
+              Success) echo "Files deployed"; break ;;
+              Failed|Cancelled|TimedOut) echo "Deploy failed: $STATUS"; exit 1 ;;
+            esac
+
+            sleep 5
+          done
+
+      - name: Install dependencies and run migrations
+        run: |
+          APP="${{ inputs.app_name }}"
+          CONTAINER="shared-hosting-${APP}-1"
+
+          CMD="docker exec $CONTAINER composer install --no-dev --no-interaction --optimize-autoloader && \
+            docker exec $CONTAINER php artisan migrate --force && \
+            docker exec $CONTAINER php artisan config:cache && \
+            docker exec $CONTAINER php artisan route:cache && \
+            docker exec $CONTAINER php artisan view:cache && \
+            docker exec $CONTAINER php artisan queue:restart"
+
+          aws ssm send-command \
+            --instance-ids "${{ inputs.ec2_instance_id }}" \
+            --document-name "AWS-RunShellScript" \
+            --parameters "commands=[\"$CMD\"]" \
+            --query "Command.CommandId" --output text
