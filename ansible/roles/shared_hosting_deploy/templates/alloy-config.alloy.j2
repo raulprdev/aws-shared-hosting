@@ -92,6 +92,44 @@ loki.process "docker_logs" {
     expression = "^\\s*$"
   }
 
+  // ==========================================================================
+  // FILTER: Drop health check logs to reduce volume
+  // ==========================================================================
+  // These happen every few seconds and consume Grafana Cloud quota fast:
+  // - Route53 health checks (Amazon-Route53-Health-Check-Service)
+  // - ALB health checks (ELB-HealthChecker)
+  // - Internal health checks (GET /health)
+
+  stage.drop {
+    expression  = `GET /health`
+    drop_counter_reason = "health_check"
+  }
+
+  stage.drop {
+    expression  = `ELB-HealthChecker`
+    drop_counter_reason = "elb_health_check"
+  }
+
+  stage.drop {
+    expression  = `Amazon-Route53-Health-Check-Service`
+    drop_counter_reason = "route53_health_check"
+  }
+
+  // ==========================================================================
+  // FILTER: Drop successful static file requests (reduce noise)
+  // ==========================================================================
+  // Keep errors for static files, but drop 2xx/3xx for common static assets
+
+  stage.drop {
+    expression  = `"GET /wp-content/.+\.(jpg|jpeg|png|gif|ico|css|js|woff|woff2|ttf|svg)" (200|301|302|304)`
+    drop_counter_reason = "static_assets_success"
+  }
+
+  stage.drop {
+    expression  = `"GET /wp-includes/.+\.(jpg|jpeg|png|gif|ico|css|js|woff|woff2|ttf|svg)" (200|301|302|304)`
+    drop_counter_reason = "static_includes_success"
+  }
+
   // Parse nginx access logs
   stage.regex {
     expression = `^(?P<remote_addr>[\d\.]+) - (?P<remote_user>[^ ]*) \[(?P<time_local>[^\]]*)\] "(?P<method>\w+) (?P<request_uri>[^ ]*) (?P<protocol>[^"]*)" (?P<status>\d+) (?P<body_bytes_sent>\d+) "(?P<http_referer>[^"]*)" "(?P<http_user_agent>[^"]*)"`
